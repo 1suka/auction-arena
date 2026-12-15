@@ -1,0 +1,3 @@
+{ "name": "auction-arena", "version": "0.1.0", "type": "module",
+  "scripts": { "start": "node server/server.js", "test": "node server/test.js" },
+  "dependencies": { "ws": "^8.18.0" } }

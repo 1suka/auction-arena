@@ -1,0 +1,86 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Auction Arena</title>
+<style>
+:root{--bg:#0d1020;--panel:#171b33;--ink:#eef0ff;--mute:#8e95c4;--gold:#ffc94d;--cyan:#38e1ff;--bad:#ff5d7a}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 "Trebuchet MS",system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;z-index:0}
+#ui{position:fixed;inset:0;z-index:1;display:flex;flex-direction:column;justify-content:flex-end;padding:env(safe-area-inset-top) 10px env(safe-area-inset-bottom);pointer-events:none}
+.box{pointer-events:auto;background:rgba(23,27,51,.92);border:1px solid #2c3361;border-radius:14px;padding:14px;margin:8px auto;width:100%;max-width:560px}
+h1{margin:0 0 6px;font:900 34px Georgia,serif;letter-spacing:1px;color:var(--gold)}
+input,button{font:inherit;border-radius:10px;border:1px solid #39407a;padding:12px;background:#0f1330;color:var(--ink)}
+button{background:var(--gold);color:#1a1300;font-weight:700;border:0;cursor:pointer;min-height:44px}
+button.alt{background:#262c58;color:var(--ink)}button:disabled{opacity:.4}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1}
+.card{text-align:center;border-radius:12px;padding:14px;margin-bottom:10px;border:2px solid var(--c);box-shadow:0 0 24px -6px var(--c)}
+.card b{font-size:24px}.common{--c:#9aa3c7}.rare{--c:#38a0ff}.epic{--c:#b86bff}.legendary{--c:#ffc94d}
+.bid{font:900 40px Georgia,serif;color:var(--gold);transition:transform .2s}.bump{transform:scale(1.25)}
+.pl{display:grid;grid-template-columns:1fr auto;gap:2px 8px;font-size:14px;max-height:22vh;overflow:auto;color:var(--mute)}
+.pl .me{color:var(--cyan)}small{color:var(--mute)}
+</style></head><body>
+<div id="ui"><div class="box" id="box"></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ---------- 3D arena (Stage 1) ----------
+const R=new THREE.WebGLRenderer({antialias:false});R.setPixelRatio(Math.min(devicePixelRatio,1.5));
+R.setSize(innerWidth,innerHeight);R.shadowMap.enabled=true;document.body.prepend(R.domElement);
+const S=new THREE.Scene();S.background=new THREE.Color(0x0d1020);S.fog=new THREE.FogExp2(0x0d1020,.018);
+const cam=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.1,200);
+S.add(new THREE.HemisphereLight(0x8fa8ff,0x201830,.7));
+const sun=new THREE.DirectionalLight(0xffd9a0,1.1);sun.position.set(10,20,8);sun.castShadow=true;S.add(sun);
+const mat=(c,e=0)=>new THREE.MeshStandardMaterial({color:c,roughness:.6,metalness:.3,emissive:c,emissiveIntensity:e});
+const floor=new THREE.Mesh(new THREE.CylinderGeometry(14,15,1.2,48),mat(0x232a55));floor.position.y=-.6;floor.receiveShadow=true;S.add(floor);
+const ring=new THREE.Mesh(new THREE.TorusGeometry(13.6,.18,8,64),mat(0x38e1ff,1.2));ring.rotation.x=Math.PI/2;S.add(ring);
+const pillars=[];for(let i=0;i<10;i++){const a=i/10*Math.PI*2,p=new THREE.Mesh(new THREE.BoxGeometry(1,6+i%3*2,1),mat(0x2b3470));
+ p.position.set(Math.cos(a)*18,3,Math.sin(a)*18);S.add(p);const g=new THREE.Mesh(new THREE.OctahedronGeometry(.5),mat(0xffc94d,1.5));
+ g.position.set(p.position.x,p.scale.y*0+7+i%3*2,p.position.z);S.add(g);pillars.push(g)}
+const stars=new THREE.Points(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(
+ Array.from({length:600},()=>(Math.random()-.5)*160),3)),new THREE.PointsMaterial({size:.25,color:0xffffff}));S.add(stars);
+const fighters=new Map();
+function syncFighters(ids){fighters.forEach(f=>S.remove(f));fighters.clear();
+ ids.forEach((id,i)=>{const a=i/ids.length*Math.PI*2,f=new THREE.Mesh(new THREE.SphereGeometry(.7,16,12),
+  mat(new THREE.Color().setHSL(i/ids.length,.8,.55),.3));f.position.set(Math.cos(a)*7,.8,Math.sin(a)*7);f.castShadow=true;S.add(f);fighters.set(id,f)})}
+let t=0;(function loop(){requestAnimationFrame(loop);t+=.005;
+ cam.position.set(Math.cos(t)*24,11,Math.sin(t)*24);cam.lookAt(0,2,0);
+ pillars.forEach((g,i)=>{g.rotation.y=t*4;g.position.y+=Math.sin(t*10+i)*.004});R.render(S,cam)})();
+addEventListener('resize',()=>{R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()});
+
+// ---------- Networking + auction UI (Stages 2-3) ----------
+const $=q=>document.querySelector(q),box=$('#box');let ws,me,names={},st=null,left=0,tick;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function menu(){box.innerHTML=`<h1>Auction Arena</h1><p><small>Outbid rivals for abilities. $20, 11 rounds, no free picks.</small></p>
+<div class="row"><input id="nm" maxlength="16" placeholder="Your name" value="${esc(localStorage.n||'')}"><button id="go">Find match</button></div>`;
+ $('#go').onclick=join}
+function join(){const n=$('#nm').value||'Player';try{localStorage.n=n}catch{}
+ ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
+ ws.onopen=()=>ws.send(JSON.stringify({t:'join',name:n}));
+ ws.onclose=()=>{box.innerHTML+='<p style="color:var(--bad)">Disconnected from server.</p>'};
+ ws.onmessage=e=>on(JSON.parse(e.data));box.innerHTML='<p>Connecting…</p>'}
+const send=m=>ws.send(JSON.stringify(m));
+function on(m){if(m.t==='welcome')me=m.id;
+ if(m.t==='lobby'){m.players.forEach(p=>names[p.id]=p.name);box.innerHTML=`<h1>Lobby</h1><p>${m.players.length}/${m.max} players. Match starts when 2+ are in and the timer ends.</p>
+ <div class="pl">${m.players.map(p=>`<span class="${p.id===me?'me':''}">${esc(p.name)}</span><span></span>`).join('')}</div>`;syncFighters(m.players.map(p=>p.id))}
+ if(m.t==='start')syncFighters(m.players.map(p=>p.id));
+ if(m.t==='round'){st=m.state;left=m.seconds;clearInterval(tick);tick=setInterval(()=>{left=Math.max(0,left-1);const c=$('#cd');if(c)c.textContent=left+'s'},1000);draw()}
+ if(m.t==='update'){st=m.state;draw()}
+ if(m.t==='error'){const x=$('#err');if(x)x.textContent=m.code.replace(/_/g,' ')}
+ if(m.t==='result'){st=m.state;clearInterval(tick);const r=m.result;
+  box.innerHTML=`<div class="card ${r.ability.rarity}"><b>${esc(r.ability.name)}</b><br>${r.winner?`${esc(names[r.recipient]||'?')} got it from ${esc(names[r.winner])} for $${r.price}`:'Nobody bid. Discarded.'}</div>`}
+ if(m.t==='auction_done'){st=m.state;const p=st.players[me];
+  box.innerHTML=`<h1>Auction over</h1><p>You finished with $${p.budget} and ${p.abilities.length} abilities.</p><div class="pl">`+
+  Object.entries(st.players).map(([id,v])=>`<span class="${id===me?'me':''}">${esc(names[id])}</span><span>$${v.budget} · ${v.abilities.length}/5</span>`).join('')+
+  `</div><p><small>Battle phase is Stage 4 (not built yet).</small></p><button id="again">Back to menu</button>`;$('#again').onclick=()=>{ws.close();menu()}}}
+function draw(){const c=st.current,p=st.players[me],a=c.ability,passed=c.passed.includes(me),min=Math.max(c.bid+1,a.price);
+ const opts=Object.keys(st.players).filter(id=>st.players[id].abilities.length<5).map(id=>`<option value="${id}" ${id===me?'selected':''}>${esc(names[id])}</option>`).join('');
+ box.innerHTML=`<small>Round ${st.round}/${st.rounds} · <span id="cd">${left}s</span> · Your budget $${p.budget} · ${p.abilities.length}/5 abilities</small>
+ <div class="card ${a.rarity}"><b>${esc(a.name)}</b><br><small>${a.rarity} · cooldown ${a.cd}s · damage ${a.dmg}</small><br>${esc(a.desc)}<br><small>Starts at $${a.price}</small></div>
+ <div style="text-align:center"><div class="bid" id="bid">${c.bidder?'$'+c.bid:'No bids'}</div><small>${c.bidder?'Leader: '+esc(names[c.bidder]):''}</small></div>
+ <div class="row" style="margin:8px 0"><select id="rc" style="flex:1;padding:12px;border-radius:10px;background:#0f1330;color:#eef0ff">${opts}</select>
+ <input id="amt" type="number" inputmode="numeric" min="${min}" max="${p.budget}" value="${min}"></div>
+ <div class="row"><button id="b" ${passed||min>p.budget?'disabled':''}>Bid</button><button class="alt" id="p" ${passed||c.bidder===me?'disabled':''}>${passed?'Passed':'Pass'}</button></div>
+ <small id="err" style="color:var(--bad)"></small>
+ <div class="pl">${Object.entries(st.players).map(([id,v])=>`<span class="${id===me?'me':''}">${esc(names[id])}${c.passed.includes(id)?' (passed)':''}</span><span>$${v.budget} · ${v.abilities.length}/5</span>`).join('')}</div>`;
+ $('#b').onclick=()=>send({t:'bid',amount:+$('#amt').value,recipient:$('#rc').value});$('#p').onclick=()=>send({t:'pass'});
+ const b=$('#bid');b.classList.add('bump');setTimeout(()=>b.classList.remove('bump'),200)}
+menu();
+</script></body></html>
